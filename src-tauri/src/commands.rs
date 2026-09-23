@@ -1,5 +1,6 @@
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_autostart::ManagerExt;
 use crate::{apierr::ApiError, auth::PairRequest, clipboard, network, state::{AppState, BootstrapContext, LinkedDevice}, store::{ClipboardItemRecord, ClipboardListQuery}};
 use crate::settings::DesktopSettings;
 
@@ -94,7 +95,12 @@ pub fn clear_clipboard_history(state: State<'_, AppState>) -> Result<(), ApiErro
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), ApiError> { clipboard::copy_text(&text) }
 #[tauri::command]
-pub fn get_desktop_settings(state: State<'_, AppState>) -> Result<DesktopSettings, ApiError> { Ok(state.settings()) }
+pub fn get_desktop_settings(app: AppHandle, state: State<'_, AppState>) -> Result<DesktopSettings, ApiError> {
+    let mut settings = state.settings();
+    // 以系统启动项为准，反映用户在应用外修改的自启动状态。
+    settings.auto_start = app.autolaunch().is_enabled().map_err(|error| ApiError::new("AUTOSTART_READ_FAILED", error.to_string()))?;
+    Ok(settings)
+}
 #[tauri::command]
 pub fn update_desktop_settings(app: AppHandle, state: State<'_, AppState>, settings: DesktopSettings) -> Result<(), ApiError> {
     validate_shortcut(&settings.shortcut)?;
@@ -111,6 +117,16 @@ pub fn update_desktop_settings(app: AppHandle, state: State<'_, AppState>, setti
     }
     if let Some(window) = app.get_webview_window("main") {
         window.set_always_on_top(settings.pinned).map_err(|error| ApiError::new("WINDOW_UPDATE_FAILED", error.to_string()))?;
+    }
+    let autostart = app.autolaunch();
+    let auto_start_enabled = autostart.is_enabled().map_err(|error| ApiError::new("AUTOSTART_READ_FAILED", error.to_string()))?;
+    // 仅在开关变化时修改启动项；Windows 删除不存在的启动项会报错。
+    if settings.auto_start != auto_start_enabled {
+        if settings.auto_start {
+            autostart.enable()
+        } else {
+            autostart.disable()
+        }.map_err(|error| ApiError::new("AUTOSTART_UPDATE_FAILED", error.to_string()))?;
     }
     state.settings.set(settings)
 }

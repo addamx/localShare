@@ -9,11 +9,14 @@ pub struct DesktopSettings {
     pub shortcut: String,
     pub pinned: bool,
     pub start_hidden: bool,
+    // 兼容升级前不包含自启动设置的配置文件。
+    #[serde(default)]
+    pub auto_start: bool,
 }
 
 impl Default for DesktopSettings {
     fn default() -> Self {
-        Self { shortcut: "CommandOrControl+Shift+V".into(), pinned: false, start_hidden: false }
+        Self { shortcut: "CommandOrControl+Shift+V".into(), pinned: false, start_hidden: false, auto_start: false }
     }
 }
 

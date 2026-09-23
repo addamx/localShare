@@ -122,6 +122,10 @@ export function DesktopSettingsPage({ adapter, onBack }: DesktopSettingsPageProp
             <input className="accent-[#d7f36b]" type="checkbox" checked={settings.pinned} onChange={(event) => setSettings({ ...settings, pinned: event.target.checked })} />
           </label>
           <label className="flex min-h-[34px] items-center justify-between gap-3 text-[11px] text-[#f1f2f3]">
+            <span className="min-w-0"><strong className="block font-medium">随系统启动</strong><small className="mt-[3px] block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">登录系统后自动运行 localShare</small></span>
+            <input className="accent-[#d7f36b]" type="checkbox" checked={settings.autoStart} onChange={(event) => { setSettings({ ...settings, autoStart: event.target.checked }); setSaved(false) }} />
+          </label>
+          <label className="flex min-h-[34px] items-center justify-between gap-3 text-[11px] text-[#f1f2f3]">
             <span className="min-w-0"><strong className="block font-medium">启动时隐藏</strong><small className="mt-[3px] block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">应用启动后仅保留托盘图标</small></span>
             <input className="accent-[#d7f36b]" type="checkbox" checked={settings.startHidden} onChange={(event) => setSettings({ ...settings, startHidden: event.target.checked })} />
           </label>

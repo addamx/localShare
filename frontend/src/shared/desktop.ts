@@ -56,6 +56,7 @@ export interface DesktopSettings {
   shortcut: string
   pinned: boolean
   startHidden: boolean
+  autoStart: boolean
 }
 
 export interface EntryCredential {
