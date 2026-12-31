@@ -6,6 +6,7 @@ use futures_util::StreamExt;
 use tokio::sync::broadcast;
 use tokio::sync::watch;
 use tokio_stream::wrappers::BroadcastStream;
+#[cfg(not(feature = "custom-protocol"))]
 use tower_http::services::{ServeDir, ServeFile};
 use tauri::{Emitter, Manager};
 
@@ -61,30 +62,28 @@ impl SseBroker {
 #[derive(Clone)] pub struct HttpContext { pub store: Store, pub auth: Arc<AuthService>, pub broker: SseBroker, pub presence: Presence, pub transfers: FileTransfer, pub pair_requests: Arc<RwLock<Vec<PairRequest>>>, pub linked_devices: Arc<RwLock<Vec<crate::state::LinkedDevice>>>, pub app: tauri::AppHandle, pub shutdown: watch::Receiver<bool> }
 
 pub fn router(context: HttpContext) -> Router {
-    let web_dir = resolve_web_dir(&context.app);
-    let web_service = ServeDir::new(web_dir.clone()).fallback(ServeFile::new(web_dir.join("index.html")));
+    // 安装版的 frontendDist 内嵌在可执行文件中，不能依赖构建机器上的目录。
+    #[cfg(feature = "custom-protocol")]
+    let web_service = {
+        let app = context.app.clone();
+        get(move |uri: axum::http::Uri| async move {
+            // nest_service 已剥离 /web 前缀，入口令牌只属于查询参数。
+            let path = uri.path().trim_start_matches('/');
+            let path = if path.is_empty() { "index.html" } else { path };
+            match app.asset_resolver().get(path.to_owned()) {
+                Some(asset) => ([(axum::http::header::CONTENT_TYPE, asset.mime_type)], asset.bytes).into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        })
+    };
+    #[cfg(not(feature = "custom-protocol"))]
+    let web_service = {
+        let web_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../frontend/dist");
+        ServeDir::new(&web_dir).fallback(ServeFile::new(web_dir.join("index.html")))
+    };
     Router::new().route("/api/v1/health", get(health)).route("/api/v1/session", get(session)).route("/api/v1/session/activate-entry", post(activate_entry)).route("/api/v1/session/renew", post(renew_session)).route("/api/v1/pair-requests", post(create_pair_request)).route("/api/v1/pair-requests/:id", get(get_pair_request)).route("/api/v1/devices/online", get(online_devices)).route("/api/v1/clipboard-items", get(local_history_only)).route("/api/v1/clipboard-sync", post(clipboard_sync)).route("/api/v1/file-items", post(file_item)).route("/api/v1/file-items/:id", get(file_download)).route("/api/v1/events", get(events)).route("/web", get(|| async { Redirect::permanent("/web/") })).nest_service("/web/", web_service).with_state(context)
 }
 
-fn resolve_web_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
-    let source_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../frontend/dist");
-    let Some(resource_dir) = app.path().resource_dir().ok() else {
-        return source_dir;
-    };
-
-    // Tauri keeps `frontendDist` at the resource root in packaged builds. The
-    // nested candidates also cover older bundle layouts while source_dir keeps
-    // `cargo run` and local development usable when no packaged resource exists.
-    let candidates = [
-        resource_dir.clone(),
-        resource_dir.join("frontend").join("dist"),
-        resource_dir.join("dist"),
-    ];
-    candidates
-        .into_iter()
-        .find(|path| path.join("index.html").is_file())
-        .unwrap_or(source_dir)
-}
 fn envelope<T: Serialize>(data: T) -> Json<ApiEnvelope<T>> { Json(ApiEnvelope { ok: true, data: Some(data), error: None, ts: now_ms() }) }
 fn failure(status: StatusCode, error: ApiError) -> impl IntoResponse { (status, Json(ApiEnvelope::<()> { ok: false, data: None, error: Some(ApiErrorBody { code: error.code.to_string(), message: error.message }), ts: now_ms() })) }
 fn no_store(mut response: Response) -> Response { response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static("no-store")); response }

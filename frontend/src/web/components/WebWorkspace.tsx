@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, Clipboard, Copy, Download, FileText, Link2, Lo
 
 import type { WebWorkbench } from '../hooks/useWebWorkbench'
 import type { BrowserHistoryItem } from '../types'
+import { createDeviceName } from '../services/deviceName'
 
 const inputClass = 'w-full rounded-xl border border-[#dfe3d9] bg-white px-3.5 py-3 text-base outline-none focus:border-[#758d45]'
 const primaryButton = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#d7f36b] px-5 text-sm font-semibold text-[#253015] transition-colors hover:bg-[#cae95a] disabled:cursor-not-allowed disabled:opacity-45'
@@ -17,7 +18,7 @@ const formatBytes = (size: number) => {
 const formatDate = (value: string | number) => new Date(value).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 function PairingPanel({ workbench }: { workbench: WebWorkbench }) {
-  const [deviceName, setDeviceName] = useState(workbench.pairing.entryDeviceName ?? '我的浏览器')
+  const [deviceName, setDeviceName] = useState(() => workbench.pairing.entryDeviceName ?? createDeviceName(navigator.userAgent))
   const [entryToken, setEntryToken] = useState(workbench.pairing.entryToken ?? '')
   const pending = workbench.session.status === 'pairing'
 
@@ -246,7 +247,8 @@ export function WebWorkspace({ workbench }: { workbench: WebWorkbench }) {
           <div className="absolute right-0 top-full z-30 w-52 rounded-2xl border border-[#e2e5dc] bg-white p-3 shadow-xl shadow-[#252a2010]"><p className="truncate px-2 py-2 text-sm text-[#69715f]">{workbench.session.deviceName ?? '当前浏览器'}</p><button type="button" className="flex min-h-11 w-full items-center gap-2 rounded-lg px-2 text-sm hover:bg-[#f5f6f1]" disabled={workbench.busy} onClick={workbench.renewSession}><RefreshCw size={15} />保持连接</button></div>
         </details> : <span className="text-sm text-[#69715f]">{workbench.loading ? '正在连接' : '未连接'}</span>}
       </header>
-      <main className="mx-auto grid max-w-[800px] gap-8 sm:gap-10">
+      {/* Grid 的默认最小列宽会被长文本撑开，显式允许这一列收缩到手机视口。 */}
+      <main className="mx-auto grid max-w-[800px] grid-cols-1 gap-8 sm:gap-10">
         {workbench.error && <div role="alert" className="rounded-2xl border border-[#edcfc7] bg-[#fcf1ee] px-4 py-3 text-sm leading-6 text-[#a34537]">{workbench.error}</div>}
         {workbench.loading ? <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-[#69715f]" role="status"><LoaderCircle size={19} className="animate-spin" />正在准备…</div> : <>
           {active ? <ComposePanel workbench={workbench} /> : <PairingPanel workbench={workbench} />}

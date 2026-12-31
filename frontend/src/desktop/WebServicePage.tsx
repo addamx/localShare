@@ -32,7 +32,7 @@ export function WebServicePage({ adapter, onBack }: WebServicePageProps) {
       setConnectivity(report)
       if (!report.listening) return
       const credential = await adapter.rotateSessionToken()
-      setEntryUrl(`http://${report.address}:${report.port}/web/?entryToken=${encodeURIComponent(credential.token)}&deviceName=${encodeURIComponent('我的浏览器')}`)
+      setEntryUrl(`http://${report.address}:${report.port}/web/?entryToken=${encodeURIComponent(credential.token)}`)
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Web 入口初始化失败')
     } finally {
@@ -109,35 +109,24 @@ export function WebServicePage({ adapter, onBack }: WebServicePageProps) {
   return (
     <main className="box-border flex h-screen min-h-screen min-w-0 w-full max-w-[560px] flex-col overflow-y-auto bg-[#101113] px-4 pb-5 font-[Inter,ui-sans-serif,system-ui,sans-serif] text-[#f1f2f3] [scrollbar-width:thin] [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-offset-2 [&_button:focus-visible]:outline-[#d7f36b]">
       <DesktopTitleBar />
-      <button className="mb-[18px] cursor-pointer self-start border-0 bg-transparent p-0 text-[11px] text-[#959aa4]" type="button" onClick={onBack}>← 返回设置</button>
+      <button className="mb-2 cursor-pointer self-start border-0 bg-transparent p-0 text-[11px] text-[#959aa4]" type="button" onClick={onBack}>← 返回</button>
 
-      <section className="grid gap-3 rounded-xl border border-[#2d3036] bg-[#191b1f] p-4" aria-labelledby="web-service-title">
-        <div>
-          <p className="m-0 text-[10px] font-bold tracking-[.13em] text-[#959aa4]">局域网服务</p>
-          <h1 className="mb-1 mt-1 text-base font-semibold" id="web-service-title">连接浏览器</h1>
-          <p className="m-0 text-[11px] leading-normal text-[#959aa4]">使用同一局域网内的设备扫描二维码，或复制链接后在浏览器打开。</p>
-        </div>
-
-        {connectivity && <div className="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-[5px] rounded-lg bg-[#101113] p-[11px] text-[11px]">
-          <span className={`text-[10px] ${connectivity.health === 'healthy' ? 'text-[#d7f36b]' : 'text-[#f27878]'}`}>{connectivity.health === 'healthy' ? '正常' : '离线'}</span>
-          <strong>{connectivity.address}:{connectivity.port}</strong>
-          <span className="col-start-2 text-[#959aa4]">{connectivity.summary}</span>
-        </div>}
-
+      <section className="grid flex-none gap-3 rounded-xl border border-[#2d3036] bg-[#191b1f] p-3" aria-label="局域网连接">
         {loading && <p className="m-0 text-[11px] text-[#959aa4]" role="status">正在生成 Web 入口…</p>}
-        {entryUrl && <div className="grid justify-items-center gap-3 rounded-lg bg-[#f1f2f3] p-4 text-[#101113]">
+        {entryUrl && <div className="grid justify-items-center gap-1 rounded-lg bg-[#f1f2f3] p-2 text-[#101113]">
           <QRCodeSVG value={entryUrl} size={184} bgColor="#f1f2f3" fgColor="#101113" level="M" includeMargin />
-          <p className="m-0 text-center text-[10px] leading-normal text-[#565b65]">二维码与链接仅可关联一个浏览器。</p>
+          <p className="m-0 text-center text-[10px] leading-normal text-[#565b65]">同一局域网扫码连接 · 仅限一个浏览器</p>
         </div>}
 
         {entryUrl && <div className="grid gap-2">
-          <code className="max-h-20 overflow-y-auto break-all rounded-lg bg-[#101113] p-2.5 text-[10px] leading-normal text-[#c7cbd1]">{entryUrl}</code>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button className="rounded-[7px] px-[11px] py-2 text-[11px] font-semibold" variant="primary" type="button" onClick={copyEntryUrl}>复制链接</Button>
             <Button className="rounded-[7px] px-[11px] py-2 text-[11px]" variant="secondary" type="button" onClick={generateEntry} disabled={loading}>刷新入口</Button>
             {copyState && <span className="text-[11px] text-[#d7f36b]" role="status">{copyState}</span>}
           </div>
         </div>}
+
+        {connectivity && <p className="m-0 break-all text-[11px] text-[#959aa4]"><span className={connectivity.health === 'healthy' ? 'text-[#d7f36b]' : 'text-[#f27878]'}>{connectivity.health === 'healthy' ? '正常' : '离线'}</span> · {connectivity.address}:{connectivity.port}</p>}
 
         {!loading && !entryUrl && !error && <p className="m-0 text-[11px] leading-normal text-[#f0c36d]">局域网服务尚未就绪，请稍后刷新。</p>}
         {!loading && !entryUrl && <Button className="w-max rounded-[7px] px-[11px] py-2 text-[11px]" variant="secondary" type="button" onClick={generateEntry}>刷新入口</Button>}
@@ -149,7 +138,7 @@ export function WebServicePage({ adapter, onBack }: WebServicePageProps) {
         {pairRequests.length === 0 ? <p className="m-0 text-[11px] leading-normal text-[#959aa4]">没有等待处理的设备。</p> : pairRequests.map((request) => (
           <div className="flex min-h-10 items-center gap-[9px]" key={request.id}>
             <span className="h-[7px] w-[7px] rounded-full bg-[#2d3036]" />
-            <span className="min-w-0 flex-1"><strong className="block text-xs font-medium">{request.deviceName}</strong><small className="mt-0.5 block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">{request.address}</small></span>
+            <span className="min-w-0 flex-1"><strong className="block truncate text-xs font-medium">{request.deviceName}</strong><small className="mt-0.5 block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">{request.address}</small></span>
             <button className="cursor-pointer border-0 bg-transparent text-[10px] text-[#959aa4] hover:text-[#f1f2f3]" type="button" onClick={() => resolvePairRequest(request, false)} disabled={busyAction !== undefined}>拒绝</button>
             <button className="cursor-pointer border-0 bg-transparent text-[10px] text-[#d7f36b] hover:text-[#f1f2f3]" type="button" onClick={() => resolvePairRequest(request, true)} disabled={busyAction !== undefined}>允许</button>
           </div>
@@ -158,7 +147,7 @@ export function WebServicePage({ adapter, onBack }: WebServicePageProps) {
         {onlineDevices.length === 0 ? <p className="m-0 text-[11px] leading-normal text-[#959aa4]">暂无在线的已关联设备。</p> : onlineDevices.map((device) => (
           <div className="flex min-h-10 items-center gap-[9px]" key={device.id}>
             <span className="h-[7px] w-[7px] rounded-full bg-[#d7f36b]" />
-            <span className="min-w-0 flex-1"><strong className="block text-xs font-medium">{device.name}</strong><small className="mt-0.5 block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">{device.lastIp || '地址未知'}</small></span>
+            <span className="min-w-0 flex-1"><strong className="block truncate text-xs font-medium">{device.name}</strong><small className="mt-0.5 block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">{device.lastIp || '地址未知'}</small></span>
             <button className="cursor-pointer border-0 bg-transparent text-[10px] text-[#959aa4] hover:text-[#f1f2f3]" type="button" onClick={() => removeDevice(device.id)} disabled={busyAction !== undefined}>移除</button>
           </div>
         ))}

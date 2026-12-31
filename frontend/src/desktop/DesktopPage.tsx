@@ -98,7 +98,9 @@ export function DesktopPage({ adapter, onOpenSettings, onOpenWebService }: Deskt
       if (event.type === 'capture/error') setError(event.message)
       if (event.type === 'clipboard/refresh') void refresh()
       if (event.type === 'window/shown') {
+        setQuery('')
         setSelectedId(undefined)
+        searchRef.current?.focus({ preventScroll: true })
         listRef.current?.scrollTo({ top: 0, behavior: 'instant' })
       }
     })
@@ -208,6 +210,7 @@ export function DesktopPage({ adapter, onOpenSettings, onOpenWebService }: Deskt
         <Search size={15} aria-hidden="true" />
         <input
           ref={searchRef}
+          autoFocus
           value={query}
           onChange={(event) => { setQuery(event.target.value); setSelectedId(undefined) }}
           placeholder=""

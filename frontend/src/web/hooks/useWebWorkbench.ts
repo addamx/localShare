@@ -377,7 +377,26 @@ export function useWebWorkbench({
         URL.revokeObjectURL(url)
         setFeedback('已开始下载')
       } else {
-        await navigator.clipboard.writeText(item.text ?? item.preview)
+        const text = item.text ?? item.preview
+        try {
+          await navigator.clipboard.writeText(text)
+        } catch {
+          // 局域网 HTTP 不提供 Clipboard API；保持在点击流程中选中文字并复制。
+          const textarea = document.createElement('textarea')
+          textarea.value = text
+          // 只读并固定位置，避免手机弹出键盘、缩放页面或滚动到临时输入框。
+          textarea.readOnly = true
+          textarea.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px;'
+          document.body.appendChild(textarea)
+          try {
+            textarea.focus({ preventScroll: true })
+            textarea.select()
+            textarea.setSelectionRange(0, text.length)
+            if (!document.execCommand('copy')) throw new Error('复制失败，当前浏览器限制了剪贴板访问')
+          } finally {
+            textarea.remove()
+          }
+        }
         setFeedback('已复制')
       }
     } catch (reason: unknown) {

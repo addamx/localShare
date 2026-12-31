@@ -49,7 +49,18 @@ impl Store {
     pub fn insert_clipboard(&self, input: SaveClipboardInput) -> Result<ClipboardItemRecord, ApiError> {
         let now = now_ms();
         let mut state = self.data.write().expect("store lock poisoned");
-        if let Some(existing) = state.clipboard_items.iter().find(|i| i.hash == input.hash && i.deleted_at.is_none()) { return Ok(existing.clone()); }
+        if let Some(index) = state.clipboard_items.iter().position(|i| i.hash == input.hash && i.deleted_at.is_none()) {
+            if input.mark_current {
+                // 重新复制旧内容仍需更新最近使用时间，否则去重后会留在默认列表之外。
+                for item in &mut state.clipboard_items { item.is_current = false; }
+                let existing = &mut state.clipboard_items[index];
+                existing.is_current = true;
+                existing.last_used_at = Some(now);
+                existing.updated_at = now;
+                self.save_locked(&state)?;
+            }
+            return Ok(state.clipboard_items[index].clone());
+        }
         if input.mark_current { for item in &mut state.clipboard_items { item.is_current = false; } }
         let item = ClipboardItemRecord { id: Uuid::new_v4().to_string(), item_kind: input.item_kind, content: input.content, content_type: input.content_type, hash: input.hash, preview: input.preview, char_count: input.char_count, file_meta: input.file_meta, source_kind: input.source_kind, source_device_id: input.source_device_id, pinned: input.pinned, is_current: input.mark_current, deleted_at: None, created_at: now, updated_at: now, last_used_at: None };
         state.clipboard_items.push(item.clone()); self.save_locked(&state)?; Ok(item)
@@ -204,5 +215,44 @@ mod tests {
         let expected: Vec<_> = (0..206).rev().filter(|i| *i != 150 && *i != 80).map(|i| format!("{i:03}")).collect();
         assert_eq!(ids, expected);
         assert!(page(204).is_empty());
+    }
+
+    #[test]
+    fn copying_old_text_returns_it_to_visible_history_and_persists_recency() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("state.json");
+        let store = Store::open(&path).unwrap();
+        let old = store.insert_clipboard(text_input("old browser copy", true)).unwrap();
+        // 固定旧时间，不依赖测试执行速度；新增 50 条后该记录不在默认列表中。
+        store.data.write().unwrap().clipboard_items[0].created_at = 1;
+        for index in 0..50 {
+            store.insert_clipboard(text_input(&format!("newer {index}"), true)).unwrap();
+        }
+        assert!(!store.list_clipboard(ClipboardListQuery::default()).iter().any(|item| item.id == old.id));
+
+        let copied = store.insert_clipboard(text_input("old browser copy", true)).unwrap();
+        let visible = store.list_clipboard(ClipboardListQuery::default());
+        assert_eq!(visible[0].id, old.id);
+        assert_eq!(copied.id, old.id);
+        assert!(copied.is_current);
+        assert!(copied.last_used_at.is_some());
+        assert_eq!(store.data.read().unwrap().clipboard_items.len(), 51);
+        assert_eq!(store.data.read().unwrap().clipboard_items.iter().filter(|item| item.is_current).count(), 1);
+        assert_eq!(Store::open(path).unwrap().list_clipboard(ClipboardListQuery::default())[0].id, old.id);
+    }
+
+    #[test]
+    fn duplicate_non_current_item_keeps_current_clipboard_and_recency() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("state.json")).unwrap();
+        let old = store.insert_clipboard(text_input("old browser copy", true)).unwrap();
+        let current = store.insert_clipboard(text_input("current copy", true)).unwrap();
+
+        let duplicate = store.insert_clipboard(text_input("old browser copy", false)).unwrap();
+        assert_eq!(duplicate.id, old.id);
+        assert!(!duplicate.is_current);
+        assert_eq!(duplicate.last_used_at, None);
+        assert!(store.get_clipboard(&current.id).unwrap().is_current);
+        assert_eq!(store.data.read().unwrap().clipboard_items.len(), 2);
     }
 }
