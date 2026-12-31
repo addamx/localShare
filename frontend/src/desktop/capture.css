@@ -1,0 +1,59 @@
+.capture {
+  --accent: #d7f36b;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  user-select: none;
+  color: #f1f2f3;
+  font-size: 12px;
+}
+.capture-background, .capture-surface, .capture-shade, .capture-selection canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.capture-surface { cursor: crosshair; touch-action: none; }
+.capture-shade { background: #0007; }
+.capture-selection {
+  position: absolute;
+  outline: 1px solid var(--accent);
+  box-shadow: 0 0 0 150vmax #0007;
+}
+.capture-size, .capture-hint {
+  position: absolute;
+  background: #101113e8;
+  border-radius: 5px;
+  white-space: nowrap;
+  padding: 3px 8px;
+  pointer-events: none;
+}
+.capture-hint { top: 24px; left: 50%; transform: translateX(-50%); padding: 7px 14px; }
+.capture-tools {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  background: #191b1f;
+  border: 1px solid #404349;
+  border-radius: 9px;
+  box-shadow: 0 4px 18px #0005;
+}
+.capture-tools button { display: grid; place-items: center; width: 31px; height: 30px; border-radius: 5px; }
+.capture-tools button:hover { background: #383b40; }
+.capture-tools button[aria-pressed=true] { color: var(--accent); background: #d7f36b1a; }
+.capture-tools button:focus-visible { outline: 1px solid var(--accent); }
+.capture-tools i { width: 1px; height: 16px; background: #404349; margin: 0 4px; }
+.capture-tools .swatch { width: 22px; }
+.capture-tools .swatch span { width: 12px; height: 12px; border-radius: 50%; }
+.capture-tools .swatch[aria-pressed=true] span { outline: 1px solid white; outline-offset: 2px; }
+.capture-tools .confirm { color: #101113; background: var(--accent); }
+.capture-tools .confirm:hover { background: #ebffa0; }
+.capture-text {
+  position: absolute;
+  width: 320px;
+  font: bold 18px/1.2 "Microsoft YaHei", sans-serif;
+  outline: 1px dashed white;
+  background: #10111330;
+}

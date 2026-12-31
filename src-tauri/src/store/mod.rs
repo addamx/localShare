@@ -33,15 +33,17 @@ impl Store {
     pub fn path(&self) -> &Path { &self.path }
 
     pub fn list_clipboard(&self, query: ClipboardListQuery) -> Vec<ClipboardItemRecord> {
-        let mut items: Vec<_> = self.data.read().expect("store lock poisoned").clipboard_items.iter().filter(|i| {
-            (query.include_deleted || i.deleted_at.is_none()) && (!query.pinned_only || i.pinned) && query.search.as_ref().map_or(true, |q| {
-                let q = q.to_lowercase(); i.content.to_lowercase().contains(&q) || i.preview.to_lowercase().contains(&q)
+        let state = self.data.read().expect("store lock poisoned");
+        let search = query.search.filter(|q| !q.is_empty()).map(|q| q.to_lowercase());
+        // 只复制当前页的记录，避免翻页时克隆整份历史里的文本和缩略图。
+        let mut items: Vec<_> = state.clipboard_items.iter().filter(|i| {
+            (query.include_deleted || i.deleted_at.is_none()) && (!query.pinned_only || i.pinned) && search.as_ref().map_or(true, |q| {
+                i.content.to_lowercase().contains(q) || i.preview.to_lowercase().contains(q)
             })
-        }).cloned().collect();
+        }).collect();
         // 收藏只保留标记；最近使用的条目必须排在最顶，历史数据沿用创建时间。
         items.sort_by(|a,b| b.last_used_at.unwrap_or(b.created_at).cmp(&a.last_used_at.unwrap_or(a.created_at)).then(b.is_current.cmp(&a.is_current)).then(b.id.cmp(&a.id)));
-        items.truncate(query.limit.unwrap_or(50).min(200));
-        items
+        items.into_iter().skip(query.offset).take(query.limit.unwrap_or(50)).cloned().collect()
     }
 
     pub fn insert_clipboard(&self, input: SaveClipboardInput) -> Result<ClipboardItemRecord, ApiError> {
@@ -72,6 +74,10 @@ impl Store {
     }
 
     pub fn get_clipboard(&self, id: &str) -> Option<ClipboardItemRecord> { self.data.read().expect("store lock poisoned").clipboard_items.iter().find(|i| i.id == id && i.deleted_at.is_none()).cloned() }
+
+    pub fn is_current_hash(&self, hash: &str) -> bool {
+        self.data.read().expect("store lock poisoned").clipboard_items.iter().any(|item| item.is_current && item.hash == hash)
+    }
 
     pub fn mark_current(&self, id: &str) -> Result<(), ApiError> {
         let mut state = self.data.write().expect("store lock poisoned");
@@ -164,3 +170,39 @@ fn not_found(kind: &str) -> ApiError { ApiError::new("NOT_FOUND", format!("{kind
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistentState { #[serde(default)] devices: Vec<DeviceRecord>, #[serde(default)] sessions: Vec<SessionRecord>, #[serde(default)] clipboard_items: Vec<ClipboardItemRecord> }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_input(content: &str, mark_current: bool) -> SaveClipboardInput {
+        SaveClipboardInput {
+            item_kind: "text".into(), content: content.into(), content_type: "text/plain".into(),
+            hash: format!("text:{content}"), preview: content.into(), char_count: content.len() as i32,
+            file_meta: None, source_kind: "desktop_local".into(), source_device_id: None,
+            pinned: false, mark_current,
+        }
+    }
+
+    #[test]
+    fn pages_cover_filtered_history_past_two_hundred_without_overlap() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(directory.path().join("state.json")).unwrap();
+        let template = store.insert_clipboard(text_input("match", false)).unwrap();
+        // 同一毫秒的内容按 ID 稳定排序，过滤应先于分页。
+        store.data.write().unwrap().clipboard_items = (0..206).map(|index| {
+            let mut row = template.clone();
+            row.id = format!("{index:03}");
+            if index == 150 { row.deleted_at = Some(1); }
+            if index == 80 { row.content.clear(); row.preview.clear(); }
+            row
+        }).collect();
+        let page = |offset| store.list_clipboard(ClipboardListQuery {
+            search: Some("MATCH".into()), offset, limit: Some(100), ..Default::default()
+        });
+        let ids: Vec<_> = [0, 100, 200].into_iter().flat_map(page).map(|row| row.id).collect();
+        let expected: Vec<_> = (0..206).rev().filter(|i| *i != 150 && *i != 80).map(|i| format!("{i:03}")).collect();
+        assert_eq!(ids, expected);
+        assert!(page(204).is_empty());
+    }
+}

@@ -17,7 +17,7 @@ export function DesktopSettingsPage({ adapter, onBack }: DesktopSettingsPageProp
   const [error, setError] = useState<string>()
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState<string>()
-  const [recordingShortcut, setRecordingShortcut] = useState(false)
+  const [recordingShortcut, setRecordingShortcut] = useState<'shortcut' | 'captureShortcut'>()
   const reducedMotion = useReducedMotion()
 
   const platformShortcutLabel = (shortcut: string) => {
@@ -35,7 +35,7 @@ export function DesktopSettingsPage({ adapter, onBack }: DesktopSettingsPageProp
     if (!recordingShortcut) return
     event.preventDefault()
     if (event.key === 'Escape') {
-      setRecordingShortcut(false)
+      setRecordingShortcut(undefined)
       return
     }
     const modifiers = [
@@ -52,16 +52,19 @@ export function DesktopSettingsPage({ adapter, onBack }: DesktopSettingsPageProp
         : keyNames[event.key] ?? (event.key.length === 1 ? event.key.toUpperCase() : event.key)
     const shortcut = [...modifiers, key].join('+')
     if (!settings) return
-    const next = { ...settings, shortcut }
+    const next = { ...settings, [recordingShortcut]: shortcut }
+    setSaved(false)
     setSettings(next)
     setBusyAction('shortcut')
     setError(undefined)
     void adapter.updateDesktopSettings(next).then(() => {
+      setSettings({ ...next, captureShortcutRegistered: recordingShortcut === 'captureShortcut' || settings.captureShortcutRegistered })
       setSaved(true)
-    }).catch((reason: unknown) => {
-      setError(reason instanceof Error ? reason.message : '快捷键保存失败')
+    }).catch(reason => {
+      setSettings(settings)
+      setError(reason.message)
     }).finally(() => setBusyAction(undefined))
-    setRecordingShortcut(false)
+    setRecordingShortcut(undefined)
   }
 
   useEffect(() => {
@@ -107,16 +110,20 @@ export function DesktopSettingsPage({ adapter, onBack }: DesktopSettingsPageProp
       <section className="mt-4 grid gap-[9px] border-t border-[#2d3036] pt-[13px]" aria-labelledby="shortcut-title">
         <div>
           <p className="mb-[5px] mt-0 text-[10px] font-bold tracking-[.13em] text-[#959aa4]" id="shortcut-title">快捷键与窗口</p>
-          <p className="m-0 text-[11px] leading-normal text-[#959aa4]">使用修饰键加一个主键唤出工作台。</p>
+          <p className="m-0 text-[11px] leading-normal text-[#959aa4]">点击快捷键后按下新组合，Esc 取消。</p>
         </div>
         {loading && <p className="m-0 text-[11px] leading-normal text-[#959aa4]">正在读取设置…</p>}
         {settings && <>
-          <label className="flex min-h-[34px] items-center justify-between gap-3 text-[11px] text-[#f1f2f3]">
-            <span>全局显示快捷键</span>
-            <span className="flex items-center gap-[7px]">
-              <input className="w-[156px] rounded-[7px] border border-[#2d3036] bg-[#191b1f] px-[9px] py-[7px] font-inherit text-[#f1f2f3]" value={recordingShortcut ? '按下快捷键组合…' : platformShortcutLabel(settings.shortcut)} readOnly onClick={() => setRecordingShortcut(true)} onKeyDown={recordShortcut} aria-label="全局显示快捷键" />
-            </span>
-          </label>
+          {(['shortcut', 'captureShortcut'] as const).map(field => (
+            <label key={field} className="flex min-h-[34px] items-center justify-between gap-3 text-[11px] text-[#f1f2f3]">
+              <span>{field === 'shortcut' ? '全局显示快捷键' : '截图快捷键'}</span>
+              <input className="w-[156px] rounded-[7px] border border-[#2d3036] bg-[#191b1f] px-[9px] py-[7px] font-inherit text-[#f1f2f3]"
+                value={recordingShortcut === field ? '按下快捷键组合…' : platformShortcutLabel(settings[field])}
+                readOnly disabled={!!busyAction} onFocus={() => setRecordingShortcut(field)} onClick={() => setRecordingShortcut(field)}
+                onBlur={() => setRecordingShortcut(undefined)} onKeyDown={recordShortcut} />
+            </label>
+          ))}
+          {!settings.captureShortcutRegistered && <span role="alert" className="text-[11px] text-[#f27878]">截图快捷键注册失败，请更换组合。</span>}
           <label className="flex min-h-[34px] items-center justify-between gap-3 text-[11px] text-[#f1f2f3]">
             <span className="min-w-0"><strong className="block font-medium">窗口置顶</strong><small className="mt-[3px] block overflow-hidden text-ellipsis whitespace-nowrap text-[10px] text-[#959aa4]">工作台始终显示在其他窗口上方</small></span>
             <input className="accent-[#d7f36b]" type="checkbox" checked={settings.pinned} onChange={(event) => setSettings({ ...settings, pinned: event.target.checked })} />

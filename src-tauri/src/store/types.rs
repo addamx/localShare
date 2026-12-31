@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct ClipboardListQuery { pub search: Option<String>, pub pinned_only: bool, pub include_deleted: bool, pub limit: Option<usize> }
+pub struct ClipboardListQuery { pub search: Option<String>, pub pinned_only: bool, pub include_deleted: bool, pub limit: Option<usize>, pub offset: usize }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

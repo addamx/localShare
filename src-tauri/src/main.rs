@@ -3,6 +3,8 @@
 mod apierr;
 mod auth;
 mod clipboard;
+mod capture;
+mod desktop_files;
 mod commands;
 mod events;
 mod file_transfer;
@@ -45,9 +47,19 @@ fn main() {
     tauri::Builder::default()
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
+                .with_handler(|app, shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        toggle_main_window(app);
+                        let settings = app.state::<state::AppState>().settings();
+                        if settings.shortcut.parse().ok().as_ref() == Some(shortcut) {
+                            toggle_main_window(app);
+                        } else {
+                            let app = app.clone();
+                            tauri::async_runtime::spawn(async move {
+                                if let Err(error) = capture::start_capture(app.clone()).await {
+                                    let _ = app.emit("capture-error", error.message);
+                                }
+                            });
+                        }
                     }
                 })
                 .build(),
@@ -61,6 +73,7 @@ fn main() {
         }))
         .manage(state::AppState::new())
         .manage(RuntimeControl::new())
+        .manage(desktop_files::Preview::default())
         .setup(|app| {
             let state = app.state::<state::AppState>().inner().clone();
             let runtime_control = app.state::<RuntimeControl>().inner().clone();
@@ -69,6 +82,11 @@ fn main() {
                 if let Err(error) = app.global_shortcut().register(settings.shortcut.as_str()) {
                     state.set_runtime_status(format!("shortcut registration failed: {error}"), None);
                 }
+            }
+            app.get_webview_window("preview").unwrap().set_ignore_cursor_events(true)?;
+            if !app.global_shortcut().is_registered(settings.capture_shortcut.as_str()) {
+                // 若系统组合已被占用，仍保留顶部入口，设置页显示实际注册状态。
+                let _ = app.global_shortcut().register(settings.capture_shortcut.as_str());
             }
             let show_item = MenuItem::with_id(app, "show", "显示窗口", true, None::<&str>)?;
             let quit_item = MenuItem::with_id(app, "quit", "退出 localShare", true, None::<&str>)?;
@@ -111,7 +129,10 @@ fn main() {
                             // 也会触发失焦，只有前台窗口确实离开应用才隐藏。
                             #[cfg(windows)]
                             let inactive = hidden_window.hwnd().map(|hwnd| unsafe {
-                                windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() != hwnd.0
+                                use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindow, GW_OWNER};
+                                // 系统另存为对话框属于工作台，打开时保留主窗口。
+                                let foreground = GetForegroundWindow();
+                                foreground != hwnd.0 && GetWindow(foreground, GW_OWNER) != hwnd.0
                             });
                             #[cfg(not(windows))]
                             let inactive = hidden_window.is_focused().map(|focused| !focused);
@@ -192,6 +213,14 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            desktop_files::preview_image,
+            desktop_files::show_preview,
+            desktop_files::save_clipboard_file,
+            capture::start_capture,
+            capture::capture_screen,
+            capture::show_capture,
+            capture::finish_capture,
+            capture::cancel_capture,
             commands::get_bootstrap_context,
             commands::list_clipboard_items,
             commands::activate_clipboard_item,

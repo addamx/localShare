@@ -13,6 +13,7 @@ export interface ClipboardFileMeta {
   size: number
   status: ClipboardItemStatus
   thumbnailUrl?: string
+  originalUrl?: string
 }
 
 export interface ClipboardItemRecord {
@@ -54,6 +55,8 @@ export interface ConnectivityReport {
 
 export interface DesktopSettings {
   shortcut: string
+  captureShortcut: string
+  captureShortcutRegistered: boolean
   pinned: boolean
   startHidden: boolean
   autoStart: boolean
@@ -73,6 +76,7 @@ export interface DesktopBootstrapContext {
 }
 
 export type DesktopEvent =
+  | { type: 'capture/error'; message: string }
   | { type: 'clipboard/refresh' }
   | { type: 'window/shown' }
   | { type: 'pair-request/pending'; request: PairRequest }

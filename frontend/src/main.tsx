@@ -1,3 +1,5 @@
+import { isTauri } from '@tauri-apps/api/core'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { StrictMode } from 'react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -6,6 +8,8 @@ import type { DesktopAdapter } from './desktop/desktopAdapter'
 import type { PairRequest } from './shared/desktop'
 import './styles.css'
 
+const ImagePreview = lazy(() => import('./desktop/ImagePreview'))
+const CapturePage = lazy(() => import('./desktop/CapturePage'))
 const WebPage = lazy(() => import('./web/WebPage'))
 const DesktopPage = lazy(async () => {
   const module = await import('./desktop/DesktopPage')
@@ -35,6 +39,9 @@ function App() {
     return <Suspense fallback={<div className="app-loading">加载中…</div>}><WebPage /></Suspense>
   }
 
+  const label = isTauri() ? getCurrentWindow().label : 'main'
+  if (label === 'preview') return <Suspense fallback={null}><ImagePreview /></Suspense>
+  if (label === 'capture') return <Suspense fallback={null}><CapturePage /></Suspense>
   return <DesktopApp />
 }
 

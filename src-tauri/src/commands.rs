@@ -1,5 +1,5 @@
 use tauri::{AppHandle, Manager, State};
-use tauri_plugin_global_shortcut::GlobalShortcutExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use tauri_plugin_autostart::ManagerExt;
 use crate::{apierr::ApiError, auth::PairRequest, clipboard, network, state::{AppState, BootstrapContext, LinkedDevice}, store::{ClipboardItemRecord, ClipboardListQuery}};
 use crate::settings::DesktopSettings;
@@ -14,8 +14,16 @@ pub struct EntryCredential { pub session_id: String, pub token: String, pub expi
 #[tauri::command]
 pub fn get_bootstrap_context(state: State<'_, AppState>) -> Result<BootstrapContext, ApiError> { Ok(state.bootstrap_context()) }
 #[tauri::command]
-pub fn list_clipboard_items(app: AppHandle, state: State<'_, AppState>, search: Option<String>) -> Result<Vec<ClipboardItemRecord>, ApiError> {
-    let items = state.store.list_clipboard(ClipboardListQuery { search, ..Default::default() });
+pub fn list_clipboard_items(app: AppHandle, state: State<'_, AppState>, search: Option<String>, offset: usize, limit: usize) -> Result<Vec<ClipboardItemRecord>, ApiError> {
+    let mut items = state.store.list_clipboard(ClipboardListQuery { search, offset, limit: Some(limit), ..Default::default() });
+    // 旧版 Web 上传统一标为二进制文件，按原始文件名补全图片类型。
+    for meta in items.iter_mut().filter_map(|item| item.file_meta.as_mut()) {
+        if meta.mime_type == "application/octet-stream" {
+            if let Some(ext) = std::path::Path::new(&meta.file_name).extension().and_then(|ext| ext.to_str()) {
+                meta.mime_type = clipboard::mime_type_for_extension(ext);
+            }
+        }
+    }
     // 仅开放列表内图片的本地路径，供 WebView 显示缩略预览。
     let scope = app.asset_protocol_scope();
     for meta in items.iter().filter_map(|item| item.file_meta.as_ref()).filter(|meta| meta.mime_type.starts_with("image/")) {
@@ -94,26 +102,36 @@ pub fn clear_clipboard_history(state: State<'_, AppState>) -> Result<(), ApiErro
 }
 #[tauri::command]
 pub fn copy_text(text: String) -> Result<(), ApiError> { clipboard::copy_text(&text) }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    #[serde(flatten)]
+    settings: DesktopSettings,
+    capture_shortcut_registered: bool,
+}
+
 #[tauri::command]
-pub fn get_desktop_settings(app: AppHandle, state: State<'_, AppState>) -> Result<DesktopSettings, ApiError> {
+pub fn get_desktop_settings(app: AppHandle, state: State<'_, AppState>) -> Result<SettingsView, ApiError> {
     let mut settings = state.settings();
     // 以系统启动项为准，反映用户在应用外修改的自启动状态。
     settings.auto_start = app.autolaunch().is_enabled().map_err(|error| ApiError::new("AUTOSTART_READ_FAILED", error.to_string()))?;
-    Ok(settings)
+    let capture_shortcut_registered = app.global_shortcut().is_registered(settings.capture_shortcut.as_str())
+        && settings.shortcut.parse::<Shortcut>().ok() != settings.capture_shortcut.parse().ok();
+    Ok(SettingsView { settings, capture_shortcut_registered })
 }
 #[tauri::command]
 pub fn update_desktop_settings(app: AppHandle, state: State<'_, AppState>, settings: DesktopSettings) -> Result<(), ApiError> {
     validate_shortcut(&settings.shortcut)?;
+    validate_shortcut(&settings.capture_shortcut)?;
     let previous = state.settings();
-    if previous.shortcut != settings.shortcut {
-        let shortcut = app.global_shortcut();
-        // 先释放旧快捷键，避免 KeyV 与 V 这类等价表示在 Windows 上被判定为重复注册。
-        if !previous.shortcut.is_empty() && shortcut.is_registered(previous.shortcut.as_str()) {
-            shortcut.unregister(previous.shortcut.as_str()).map_err(|error| ApiError::new("SHORTCUT_UPDATE_FAILED", error.to_string()))?;
-        }
-        if !settings.shortcut.is_empty() {
-            shortcut.register(settings.shortcut.as_str()).map_err(|error| ApiError::new("SHORTCUT_UPDATE_FAILED", error.to_string()))?;
-        }
+    let shortcuts = app.global_shortcut();
+    let keys = |s: &DesktopSettings| [s.shortcut.parse::<Shortcut>().ok(), s.capture_shortcut.parse::<Shortcut>().ok()];
+    let next = keys(&settings);
+    if next[1].is_none() || (!settings.shortcut.is_empty() && next[0].is_none()) {
+        return Err(ApiError::new("INVALID_SHORTCUT", "不支持此快捷键组合"));
+    }
+    if next[0] == next[1] {
+        return Err(ApiError::new("INVALID_SHORTCUT", "截图和显示窗口不能使用相同的快捷键"));
     }
     if let Some(window) = app.get_webview_window("main") {
         window.set_always_on_top(settings.pinned).map_err(|error| ApiError::new("WINDOW_UPDATE_FAILED", error.to_string()))?;
@@ -128,7 +146,31 @@ pub fn update_desktop_settings(app: AppHandle, state: State<'_, AppState>, setti
             autostart.disable()
         }.map_err(|error| ApiError::new("AUTOSTART_UPDATE_FAILED", error.to_string()))?;
     }
-    state.settings.set(settings)
+    // 先注册新组合，失败时保留原来的快捷键。比较解析后的按键以兼容 Ctrl 和 CommandOrControl。
+    let old = keys(&previous);
+    let changed = [previous.shortcut != settings.shortcut, previous.capture_shortcut != settings.capture_shortcut];
+    let mut registered = Vec::new();
+    let update = || -> Result<(), ApiError> {
+        for (index, key) in next.iter().enumerate() {
+            if let Some(key) = key {
+                if changed[index] && !shortcuts.is_registered(*key) {
+                    shortcuts.register(*key).map_err(|_| ApiError::new("SHORTCUT_UPDATE_FAILED", "快捷键已被占用或无法注册，请更换组合"))?;
+                    registered.push(*key);
+                }
+            }
+        }
+        state.settings.set(settings)
+    };
+    if let Err(error) = update() {
+        for key in registered { let _ = shortcuts.unregister(key); }
+        return Err(error);
+    }
+    for key in old.into_iter().flatten() {
+        if !next.contains(&Some(key)) && shortcuts.is_registered(key) {
+            shortcuts.unregister(key).map_err(|e| ApiError::new("SHORTCUT_UPDATE_FAILED", e.to_string()))?;
+        }
+    }
+    Ok(())
 }
 
 fn validate_shortcut(shortcut: &str) -> Result<(), ApiError> {

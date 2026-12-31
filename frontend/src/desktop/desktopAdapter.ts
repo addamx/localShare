@@ -12,7 +12,10 @@ import type {
 
 export interface DesktopAdapter {
   getBootstrapContext(): Promise<DesktopBootstrapContext>
-  listClipboardItems(query?: string): Promise<ClipboardItemRecord[]>
+  startCapture(): Promise<void>
+  previewImage(id?: string): Promise<void>
+  saveClipboardFile(id: string): Promise<boolean>
+  listClipboardItems(query: string, offset: number, limit: number): Promise<ClipboardItemRecord[]>
   activateClipboardItem(id: string): Promise<void>
   shareClipboardItem(id: string, deviceId: string): Promise<void>
   updateClipboardItemPin(id: string, pinned: boolean): Promise<void>
@@ -59,6 +62,8 @@ type RawClipboardItem = {
 }
 
 function normalizeClipboardItem(item: RawClipboardItem): ClipboardItemRecord {
+  const meta = item.fileMeta
+  const originalUrl = meta?.mimeType.startsWith('image/') && meta.localPath ? convertFileSrc(meta.localPath) : undefined
   return {
     id: item.id,
     kind: item.itemKind,
@@ -73,7 +78,8 @@ function normalizeClipboardItem(item: RawClipboardItem): ClipboardItemRecord {
       mime: item.fileMeta.mimeType,
       size: item.fileMeta.sizeBytes,
       status: item.fileMeta.transferState as ClipboardItemRecord['status'],
-      thumbnailUrl: item.fileMeta.thumbnailDataUrl ?? (item.fileMeta.mimeType.startsWith('image/') && item.fileMeta.localPath ? convertFileSrc(item.fileMeta.localPath) : undefined),
+      thumbnailUrl: item.fileMeta.thumbnailDataUrl ?? originalUrl,
+      originalUrl,
     },
   }
 }
@@ -89,6 +95,7 @@ function normalizePairRequest(request: RawPairRequest): PairRequest {
 }
 
 const TAURI_EVENTS = [
+  ['capture-error', 'capture/error'],
   ['localshare://clipboard/refresh', 'clipboard/refresh'],
   ['localshare://window/shown', 'window/shown'],
   ['localshare://pair-request/pending', 'pair-request/pending'],
@@ -100,6 +107,7 @@ function mapEvent(
   type: (typeof TAURI_EVENTS)[number][1],
   payload: unknown,
 ): DesktopEvent {
+  if (type === 'capture/error') return { type, message: payload as string }
   if (type === 'clipboard/refresh' || type === 'window/shown') return { type }
   if (type === 'pair-request/pending') return { type, request: normalizePairRequest(payload as RawPairRequest) }
   if (type === 'device/revoked') return { type, deviceId: payload as string }
@@ -114,7 +122,10 @@ export function createTauriDesktopAdapter(): DesktopAdapter {
       const { invoke } = await loadCore()
       return invoke<DesktopBootstrapContext>('get_bootstrap_context')
     },
-    listClipboardItems: async (search) => { const { invoke } = await loadCore(); const items = await invoke<RawClipboardItem[]>('list_clipboard_items', { search }); return items.map(normalizeClipboardItem) },
+    startCapture: async () => { const { invoke } = await loadCore(); await invoke('start_capture') },
+    previewImage: async (id) => { const { invoke } = await loadCore(); await invoke('preview_image', { id }) },
+    saveClipboardFile: async (id) => { const { invoke } = await loadCore(); return invoke<boolean>('save_clipboard_file', { id }) },
+    listClipboardItems: async (search, offset, limit) => { const { invoke } = await loadCore(); const items = await invoke<RawClipboardItem[]>('list_clipboard_items', { search, offset, limit }); return items.map(normalizeClipboardItem) },
     activateClipboardItem: async (id) => { const { invoke } = await loadCore(); await invoke('activate_clipboard_item', { id }) },
     shareClipboardItem: async (id, deviceId) => { const { invoke } = await loadCore(); await invoke('share_clipboard_item', { id, deviceId }) },
     updateClipboardItemPin: async (id, pinned) => { const { invoke } = await loadCore(); await invoke('update_clipboard_item_pin', { id, pinned }) },

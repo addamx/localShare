@@ -15,6 +15,7 @@ pub fn start_monitor(app: tauri::AppHandle, store: Store, source_device_id: Stri
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(POLL_INTERVAL);
         let mut last_key: Option<String> = None;
+        let mut last_image_sequence = None;
         let staging_root = store.path().parent().unwrap_or_else(|| Path::new(".")).join("file-staging");
         let transfers = FileTransfer::new(staging_root);
         loop {
@@ -27,6 +28,9 @@ pub fn start_monitor(app: tauri::AppHandle, store: Store, source_device_id: Stri
                     continue;
                 }
             }
+            // 大截图停留在剪贴板时，避免每 800ms 重读、解码和压缩同一张图。
+            let sequence = unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() };
+            if last_image_sequence == Some(sequence) { continue; }
             if let Ok(Some(paths)) = read_files() {
                 if !paths.is_empty() {
                     let key = file_clipboard_key(&paths);
@@ -66,39 +70,12 @@ pub fn start_monitor(app: tauri::AppHandle, store: Store, source_device_id: Stri
 
             if let Ok(Some(bytes)) = read_image() {
                 let key = image_clipboard_key(&bytes);
-                if last_key.as_deref() == Some(key.as_str()) { continue; }
-                let Ok(transfer) = transfers.stage("clipboard-image.png", &bytes).await else { continue; };
-                let meta = ClipboardFileMeta {
-                    file_name: "clipboard-image.png".into(),
-                    extension: "png".into(),
-                    mime_type: "image/png".into(),
-                    size_bytes: transfer.size_bytes as i64,
-                    thumbnail_data_url: None,
-                    transfer_state: transfer.status,
-                    progress_percent: transfer.progress_percent,
-                    local_path: Some(transfer.path.to_string_lossy().into_owned()),
-                    downloaded_at: Some(now_ms()),
-                };
-                let Ok(item) = store.insert_clipboard(SaveClipboardInput {
-                    item_kind: "file".into(),
-                    content: transfer.path.to_string_lossy().into_owned(),
-                    content_type: "image/png".into(),
-                    hash: key.clone(),
-                    preview: "图片".into(),
-                    char_count: 0,
-                    file_meta: Some(meta),
-                    source_kind: "desktop_local".into(),
-                    source_device_id: Some(source_device_id.clone()),
-                    pinned: false,
-                    mark_current: true,
-                }) else { continue; };
+                if last_key.as_deref() != Some(&key) && !store.is_current_hash(&key) {
+                    let saved = save_image(&app, &store, &transfers, &source_device_id, &bytes, key.clone()).await;
+                    if saved.is_err() { continue; }
+                }
+                last_image_sequence = Some(sequence);
                 last_key = Some(key);
-                let payload = events::ClipboardRefreshPayload {
-                    item_id: item.id,
-                    source_kind: item.source_kind,
-                    observed_at_ms: now_ms(),
-                };
-                let _ = app.emit(events::CLIPBOARD_REFRESH, payload);
                 continue;
             }
 
@@ -135,6 +112,63 @@ pub fn start_monitor(app: tauri::AppHandle, store: Store, source_device_id: Stri
     {
         let _ = (app, store, source_device_id, shutdown);
     }
+}
+
+#[cfg(windows)]
+async fn save_image(app: &tauri::AppHandle, store: &Store, transfers: &FileTransfer, source_device_id: &str, bytes: &[u8], key: String) -> Result<(), ApiError> {
+    let transfer = transfers.stage("clipboard-image.png", bytes).await
+        .map_err(|error| ApiError::new("FILE_IO", error.to_string()))?;
+    let meta = ClipboardFileMeta {
+        file_name: "clipboard-image.png".into(),
+        extension: "png".into(),
+        mime_type: "image/png".into(),
+        size_bytes: transfer.size_bytes as i64,
+        thumbnail_data_url: None,
+        transfer_state: transfer.status,
+        progress_percent: transfer.progress_percent,
+        local_path: Some(transfer.path.to_string_lossy().into_owned()),
+        downloaded_at: Some(now_ms()),
+    };
+    let item = store.insert_clipboard(SaveClipboardInput {
+        item_kind: "file".into(),
+        content: transfer.path.to_string_lossy().into_owned(),
+        content_type: "image/png".into(),
+        hash: key,
+        preview: "图片".into(),
+        char_count: 0,
+        file_meta: Some(meta),
+        source_kind: "desktop_local".into(),
+        source_device_id: Some(source_device_id.to_owned()),
+        pinned: false,
+        mark_current: true,
+    })?;
+    let payload = events::ClipboardRefreshPayload {
+        item_id: item.id,
+        source_kind: item.source_kind,
+        observed_at_ms: now_ms(),
+    };
+    let _ = app.emit(events::CLIPBOARD_REFRESH, payload);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn capture_png(image: &image::RgbImage) -> Result<Vec<u8>, ApiError> {
+    let mut png = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut png, image::ImageFormat::Png).map_err(|e| ApiError::new("IMAGE_WRITE_FAILED", e.to_string()))?;
+    Ok(png.into_inner())
+}
+
+#[cfg(windows)]
+pub async fn save_capture(app: &tauri::AppHandle, state: &crate::state::AppState, bytes: &[u8]) -> Result<(), ApiError> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .map_err(|error| ApiError::new("IMAGE_READ_FAILED", error.to_string()))?.to_rgb8();
+    // 浏览器和系统剪贴板的 PNG 编码不同，按监听器读回的 RGB 图片计算同一个去重键。
+    let png = capture_png(&image)?;
+    let key = image_clipboard_key(&png);
+    use tauri::Manager;
+    let main = app.get_webview_window("main").unwrap();
+    copy_rgb(&image, main.hwnd().map_err(|e| ApiError::new("CLIPBOARD_UNAVAILABLE", e.to_string()))?.0)?;
+    save_image(app, &state.store, &state.transfers, &state.device_id, &png, key).await
 }
 
 fn text_clipboard_key(value: &str) -> String {
@@ -182,14 +216,14 @@ fn file_meta(path: &Path) -> ClipboardFileMeta {
     }
 }
 
-#[cfg(windows)]
-fn mime_type_for_extension(extension: &str) -> String {
+pub fn mime_type_for_extension(extension: &str) -> String {
     match extension.to_ascii_lowercase().as_str() {
         "txt" | "log" | "md" | "csv" => "text/plain",
         "html" | "htm" => "text/html",
         "json" => "application/json",
         "pdf" => "application/pdf",
         "png" => "image/png",
+        "bmp" => "image/bmp",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
@@ -423,11 +457,12 @@ pub fn copy_file(path: &str) -> Result<(), ApiError> {
 
 #[cfg(windows)]
 pub fn copy_image(path: &str) -> Result<(), ApiError> {
-    use std::ffi::c_void;
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
-    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-
     let image = image::open(path).map_err(|error| ApiError::new("IMAGE_READ_FAILED", error.to_string()))?.to_rgb8();
+    copy_rgb(&image, std::ptr::null_mut())
+}
+
+#[cfg(windows)]
+fn rgb_to_dib(image: &image::RgbImage) -> Vec<u8> {
     let width = image.width() as usize;
     let height = image.height() as usize;
     let row_bytes = (width * 3 + 3) & !3;
@@ -447,8 +482,18 @@ pub fn copy_image(path: &str) -> Result<(), ApiError> {
             dib[offset..offset + 3].copy_from_slice(&[pixel[2], pixel[1], pixel[0]]);
         }
     }
+    dib
+}
+
+#[cfg(windows)]
+fn copy_rgb(image: &image::RgbImage, owner: windows_sys::Win32::Foundation::HWND) -> Result<(), ApiError> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    let dib = rgb_to_dib(image);
     unsafe {
-        if OpenClipboard(std::ptr::null_mut()) == 0 { return Err(ApiError::new("CLIPBOARD_UNAVAILABLE", "无法打开系统剪贴板")); }
+        if OpenClipboard(owner) == 0 { return Err(ApiError::new("CLIPBOARD_UNAVAILABLE", "无法打开系统剪贴板")); }
         if EmptyClipboard() == 0 { CloseClipboard(); return Err(ApiError::new("CLIPBOARD_UNAVAILABLE", "无法清空系统剪贴板")); }
         let handle = GlobalAlloc(GMEM_MOVEABLE, dib.len());
         if handle.is_null() { CloseClipboard(); return Err(ApiError::new("CLIPBOARD_UNAVAILABLE", "无法分配剪贴板内存")); }
@@ -479,4 +524,15 @@ pub fn copy_file(_path: &str) -> Result<(), ApiError> {
 #[cfg(not(windows))]
 pub fn copy_image(_path: &str) -> Result<(), ApiError> {
     Err(ApiError::new("UNSUPPORTED_PLATFORM", "当前平台暂不支持图片剪贴板写入"))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn capture_and_clipboard_watcher_use_identical_image_keys() {
+    // 非四字节对齐的宽度，同时验证行填充和上下翻转。
+    let image = image::RgbImage::from_fn(7, 5, |x, y| image::Rgb([x as u8, y as u8, 237]));
+    let png = capture_png(&image).unwrap();
+    let watched = dib_to_png(&rgb_to_dib(&image)).unwrap();
+    assert_eq!(image_clipboard_key(&png), image_clipboard_key(&watched));
+    assert_eq!(image::load_from_memory(&watched).unwrap().to_rgb8(), image);
 }

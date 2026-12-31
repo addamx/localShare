@@ -14,12 +14,23 @@
       {
         "title": "localShare",
         "width": 512,
-        "height": 384,
+        "height": 480,
         "minWidth": 420,
         "minHeight": 320,
         "decorations": false,
         "skipTaskbar": true,
         "visible": false
+      },
+      {
+        "label": "preview",
+        "title": "原图预览",
+        "visible": false,
+        "focus": false,
+        "focusable": false,
+        "alwaysOnTop": true,
+        "decorations": false,
+        "skipTaskbar": true,
+        "resizable": false
       }
     ],
     "security": {

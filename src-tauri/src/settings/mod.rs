@@ -7,6 +7,8 @@ use crate::apierr::ApiError;
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettings {
     pub shortcut: String,
+    #[serde(default = "default_capture_shortcut")]
+    pub capture_shortcut: String,
     pub pinned: bool,
     pub start_hidden: bool,
     // 兼容升级前不包含自启动设置的配置文件。
@@ -14,9 +16,11 @@ pub struct DesktopSettings {
     pub auto_start: bool,
 }
 
+fn default_capture_shortcut() -> String { "Ctrl+Shift+A".into() }
+
 impl Default for DesktopSettings {
     fn default() -> Self {
-        Self { shortcut: "CommandOrControl+Shift+V".into(), pinned: false, start_hidden: false, auto_start: false }
+        Self { shortcut: "CommandOrControl+Shift+V".into(), capture_shortcut: default_capture_shortcut(), pinned: false, start_hidden: false, auto_start: false }
     }
 }
 
@@ -39,4 +43,19 @@ impl SettingsService {
         *self.value.write().expect("settings lock poisoned") = settings;
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn old_settings_get_default_capture_shortcut_and_keep_customization() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    std::fs::write(&path, r#"{"shortcut":"Alt+V","pinned":true,"startHidden":false}"#).unwrap();
+    let settings = SettingsService::open(path.clone()).unwrap();
+    let mut value = settings.get();
+    assert_eq!(value.capture_shortcut, "Ctrl+Shift+A");
+    assert_eq!(value.shortcut, "Alt+V");
+    value.capture_shortcut = "Alt+S".into();
+    settings.set(value).unwrap();
+    assert_eq!(SettingsService::open(path).unwrap().get().capture_shortcut, "Alt+S");
 }
